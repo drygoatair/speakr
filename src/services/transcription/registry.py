@@ -53,6 +53,7 @@ class ConnectorRegistry:
         from .connectors.tencent_asr import TencentASRConnector
         from .connectors.openasr import OpenASRTranscriptionConnector
         from .connectors.audiocpp import AudioCppTranscriptionConnector
+        from .connectors.openai_compatible import OpenAICompatibleConnector
 
         self.register('openai_whisper', OpenAIWhisperConnector)
         self.register('openai_transcribe', OpenAITranscribeConnector)
@@ -66,6 +67,7 @@ class ConnectorRegistry:
         self.register('tencent_asr', TencentASRConnector)
         self.register('openasr', OpenASRTranscriptionConnector)
         self.register('audiocpp', AudioCppTranscriptionConnector)
+        self.register('openai_compatible', OpenAICompatibleConnector)
 
     def register(self, name: str, connector_class: Type[BaseTranscriptionConnector]):
         """
@@ -444,6 +446,30 @@ class ConnectorRegistry:
                 'model_diarizes': (os.environ.get('ASR_DIARIZE') or 'false').lower() == 'true',
                 'timeout': timeout,
                 'max_duration_seconds': max_duration,
+            }
+
+        elif connector_name == 'openai_compatible':
+            base_url = os.environ.get('TRANSCRIPTION_BASE_URL', '')
+            if base_url:
+                base_url = base_url.split('#')[0].strip()
+            try:
+                timeout = int(os.environ.get('ASR_TIMEOUT') or '1800')
+            except ValueError:
+                timeout = 1800
+            try:
+                max_file_size_mb = int(os.environ.get('TRANSCRIPTION_MAX_FILE_SIZE_MB') or '25')
+            except ValueError:
+                max_file_size_mb = 25
+            return {
+                'base_url': base_url,
+                'api_key': os.environ.get('TRANSCRIPTION_API_KEY', ''),
+                'model': os.environ.get('TRANSCRIPTION_MODEL', ''),
+                # multipart (OpenAI form upload) or json (audio inline, e.g. Opper)
+                'request_format': (os.environ.get('TRANSCRIPTION_REQUEST_FORMAT') or 'multipart').strip().lower(),
+                'diarize': (os.environ.get('ASR_DIARIZE') or 'false').lower() == 'true',
+                'hotwords_as_keyterms': (os.environ.get('TRANSCRIPTION_HOTWORDS_AS_KEYTERMS') or 'false').lower() == 'true',
+                'timeout': timeout,
+                'max_file_size_mb': max_file_size_mb,
             }
 
         else:  # openai_whisper (default)

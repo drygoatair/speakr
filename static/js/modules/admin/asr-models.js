@@ -22,6 +22,7 @@ export const ENV_CONNECTOR_NAMES = Object.freeze({
   tencent_asr: 'tencent-asr',
   openasr: 'openasr',
   audiocpp: 'audiocpp',
+  openai_compatible: 'openai-compatible',
 });
 
 // The fields every connector modal shows before the advanced ones.
@@ -56,6 +57,9 @@ export const FIELD_LABELS = Object.freeze({
   staging_prefix: 'Staging prefix',
   model_diarizes: 'Model assigns speaker labels',
   max_duration_seconds: 'Longest audio per request (seconds)',
+  request_format: 'Request format',
+  hotwords_as_keyterms: 'Send hotwords as keyterms',
+  max_file_size_mb: 'Largest file per request (MB)',
 });
 
 export function envConnectorName(connector) {

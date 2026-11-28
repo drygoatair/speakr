@@ -935,7 +935,10 @@
       "hotword_id": "Hotword-Listen-ID",
       "staging_prefix": "Staging-Präfix",
       "model_diarizes": "Modell vergibt Sprecherlabels",
-      "max_duration_seconds": "Längstes Audio pro Anfrage (Sekunden)"
+      "max_duration_seconds": "Längstes Audio pro Anfrage (Sekunden)",
+      "request_format": "Anfrageformat",
+      "hotwords_as_keyterms": "Hotwords als Keyterms senden",
+      "max_file_size_mb": "Größte Datei pro Anfrage (MB)"
     },
     "copyAsModel": "Als Modell kopieren",
     "serverDefault": "Server-Standard"

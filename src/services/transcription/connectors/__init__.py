@@ -13,6 +13,7 @@ from .mossland import MosslandTranscriptionConnector
 from .openasr import OpenASRTranscriptionConnector
 from .tencent_asr import TencentASRConnector
 from .audiocpp import AudioCppTranscriptionConnector
+from .openai_compatible import OpenAICompatibleConnector
 
 __all__ = [
     'OpenAIWhisperConnector',
@@ -26,4 +27,5 @@ __all__ = [
     'OpenASRTranscriptionConnector',
     'TencentASRConnector',
     'AudioCppTranscriptionConnector',
+    'OpenAICompatibleConnector',
 ]

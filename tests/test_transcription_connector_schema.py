@@ -21,6 +21,7 @@ CONNECTOR_FILES = {
     "tencent_asr": "tencent_asr.py",
     "openasr": "openasr.py",
     "audiocpp": "audiocpp.py",
+    "openai_compatible": "openai_compatible.py",
 }
 
 RUNTIME_ONLY = {"http_client"}

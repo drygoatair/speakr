@@ -84,6 +84,7 @@ ENV_CONNECTOR_NAMES = {
     'tencent_asr': 'tencent-asr',
     'openasr': 'openasr',
     'audiocpp': 'audiocpp',
+    'openai_compatible': 'openai-compatible',
 }
 
 

@@ -174,6 +174,11 @@ For the best transcription and diarization quality, self-hosting an ASR service 
     - **Does not support:** Speaker count hints, voice profiles, speaker embeddings
     - **Environment file:** `config/env.transcription.example` (audio.cpp section)
 
+5. **OpenAI-compatible endpoint** - Any endpoint with an OpenAI-style transcription API that is not OpenAI itself, such as OpenRouter, Groq, Together or a LiteLLM proxy
+    - **Supports:** Timestamps, language selection, hotwords and an initial prompt; speaker labels when `ASR_DIARIZE=true` and the model assigns them
+    - **Request format:** `TRANSCRIPTION_REQUEST_FORMAT=multipart` (default, the OpenAI form upload) or `json` (audio inline as base64, for endpoints without form uploads, such as Opper)
+    - **Environment file:** `config/env.transcription.example` (OpenAI-compatible section). Set `TRANSCRIPTION_CONNECTOR=openai_compatible`; it is not auto-detected.
+
 > **Important:** Before proceeding with this configuration, you'll need to set up one of the ASR service containers. See [Running ASR Service for Speaker Diarization](#running-asr-service-for-speaker-diarization) for complete instructions on deploying both containers together or separately.
 
 Download the appropriate ASR configuration template:
