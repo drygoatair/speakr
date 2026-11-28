@@ -44,7 +44,7 @@ Create a `docker-compose.yml` file with the following configuration:
 ```yaml
 services:
   app:
-    image: learnedmachine/speakr:latest
+    image: ghcr.io/drygoatair/speakr:latest
     container_name: speakr
     restart: unless-stopped
     ports:
@@ -68,7 +68,7 @@ If you don't plan to use Inquire Mode's semantic search (or are fine with basic 
 Or download the example configuration:
 
 ```bash
-wget https://raw.githubusercontent.com/murtaza-nasir/speakr/master/config/docker-compose.example.yml -O docker-compose.yml
+wget https://raw.githubusercontent.com/drygoatair/speakr/master/config/docker-compose.example.yml -O docker-compose.yml
 ```
 
 The restart policy `unless-stopped` ensures Speakr automatically starts after system reboots unless you've explicitly stopped it. The volumes mount local directories for persistent storage of uploads and database files.
@@ -84,7 +84,7 @@ If you don't want to self-host a transcription service, the easiest way to get s
 Download the unified transcription configuration template:
 
 ```bash
-wget https://raw.githubusercontent.com/murtaza-nasir/speakr/master/config/env.transcription.example -O .env
+wget https://raw.githubusercontent.com/drygoatair/speakr/master/config/env.transcription.example -O .env
 ```
 
 Configure your transcription service with two key settings:
@@ -124,7 +124,7 @@ Many current models reason before they answer, which makes summaries and titles 
 The legacy Whisper API (without diarization) uses the configuration below. OpenAI shuts down `whisper-1` on 26 February 2027, so change `TRANSCRIPTION_MODEL` to `gpt-transcribe` before then.
 
 ```bash
-wget https://raw.githubusercontent.com/murtaza-nasir/speakr/master/config/env.whisper.example -O .env
+wget https://raw.githubusercontent.com/drygoatair/speakr/master/config/env.whisper.example -O .env
 ```
 
 Configure the transcription service:
@@ -185,10 +185,10 @@ Download the appropriate ASR configuration template:
 
 ```bash
 # For WhisperX ASR Service (with voice profiles):
-wget https://raw.githubusercontent.com/murtaza-nasir/speakr/master/config/env.whisperx.example -O .env
+wget https://raw.githubusercontent.com/drygoatair/speakr/master/config/env.whisperx.example -O .env
 
 # OR for basic ASR (without voice profiles):
-wget https://raw.githubusercontent.com/murtaza-nasir/speakr/master/config/env.asr.example -O .env
+wget https://raw.githubusercontent.com/drygoatair/speakr/master/config/env.asr.example -O .env
 ```
 
 The ASR configuration tells Speakr where to find your ASR service. Simply set the base URL and Speakr will automatically detect ASR mode:
@@ -735,7 +735,7 @@ services:
       - speakr-network
 
   app:
-    image: learnedmachine/speakr:latest
+    image: ghcr.io/drygoatair/speakr:latest
     container_name: speakr
     restart: unless-stopped
     ports:
@@ -818,7 +818,7 @@ Update your Speakr `docker-compose.yml` to use the shared network:
 ```yaml
 services:
   app:
-    image: learnedmachine/speakr:latest
+    image: ghcr.io/drygoatair/speakr:latest
     container_name: speakr
     restart: unless-stopped
     ports:
@@ -875,7 +875,7 @@ On the Speakr server, use the standard `docker-compose.yml`:
 ```yaml
 services:
   app:
-    image: learnedmachine/speakr:latest
+    image: ghcr.io/drygoatair/speakr:latest
     container_name: speakr
     restart: unless-stopped
     ports:
@@ -1128,7 +1128,7 @@ The update process preserves all your data since it's stored in mounted volumes 
 If an update causes issues, you can rollback by specifying the previous version in your docker-compose.yml file:
 
 ```yaml
-image: learnedmachine/speakr:v1.2.3  # Replace with your previous version
+image: ghcr.io/drygoatair/speakr:v1.2.3  # Replace with your previous version
 ```
 
 ## Troubleshooting Common Issues
@@ -1206,7 +1206,7 @@ If you need to modify Speakr's code or prefer building your own images, you can 
 First, clone the repository and navigate to it:
 
 ```bash
-git clone https://github.com/murtaza-nasir/speakr.git
+git clone https://github.com/drygoatair/speakr.git
 cd speakr
 ```
 
@@ -1254,7 +1254,7 @@ Optimize Docker resource allocation for your workload:
 ```yaml
 services:
   app:
-    image: learnedmachine/speakr:latest
+    image: ghcr.io/drygoatair/speakr:latest
     deploy:
       resources:
         limits:

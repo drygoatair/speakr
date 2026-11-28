@@ -1,68 +1,66 @@
 # CI/CD Setup for Speakr
 
-This document explains how the Continuous Integration and Continuous Deployment (CI/CD) pipeline is set up for the Speakr project.
+This fork publishes its Docker images to the GitHub Container Registry
+(`ghcr.io`) with GitHub Actions. No third-party account or secret is needed:
+the workflow logs in with the `GITHUB_TOKEN` that GitHub gives every run.
 
-## Automatic Docker Image Building and Publishing
+## How publishing works
 
-The Speakr project uses GitHub Actions to automatically build and publish Docker images to Docker Hub whenever changes are pushed to the repository.
+The workflow is [`.github/workflows/docker-publish.yml`](https://github.com/drygoatair/speakr/blob/master/.github/workflows/docker-publish.yml).
+It runs when a GitHub Release is **published**, and can also be started by hand
+from the Actions tab ("Run workflow").
 
-### How It Works
+1. **Version check.** The `VERSION` file must equal the release tag, or nothing is built.
+2. **Smoke test.** The lite image is built for amd64 and opened in a browser test. A failure stops the run before anything is pushed.
+3. **Build and push.** Two multi-architecture (amd64, arm64) images are pushed to `ghcr.io/drygoatair/speakr`:
 
-1. When code is pushed to the `master` branch or a new tag is created (in the format `v*.*.*`), the GitHub Actions workflow is triggered.
-2. The workflow builds a Docker image using the project's Dockerfile.
-3. If the trigger was a push to the `master` branch, the image is tagged with:
-    - `latest`
-    - The short SHA of the commit
-    - The branch name (`master`)
-4. If the trigger was a new tag (e.g., `v1.2.3`), the image is tagged with:
-    - The full version (`1.2.3`)
-    - The major.minor version (`1.2`)
-    - The tag name (`v1.2.3`)
-5. The image is then pushed to Docker Hub under your account.
+| Image | Tags |
+|---|---|
+| Full (with PyTorch, about 4.4 GB) | `X.Y.Z.N`, `latest`, `sha-<commit>` |
+| Lite (without PyTorch, about 725 MB) | `X.Y.Z.N-lite`, `lite`, `sha-<commit>-lite` |
 
-### Setup Instructions
+A manual run pushes `latest`, `lite` and the commit tags, but no version tag.
 
-To set up automatic Docker image publishing, follow these steps:
+## Version numbers
 
-1. **Create a Docker Hub Account** (if you don't already have one):
-    - Go to [Docker Hub](https://hub.docker.com/) and sign up for an account.
-    - Create a repository named `speakr`.
+Upstream releases are `vX.Y.Z`. To keep this fork's tags from clashing with
+them, a fork release adds a fourth number: `vX.Y.Z.N`, where `X.Y.Z` is the
+upstream release the fork is based on and `N` counts fork releases on top of it.
 
-2. **Create a Docker Hub Access Token**:
-    - Log in to Docker Hub.
-    - Go to your account settings by clicking on your username in the top-right corner and selecting "Account Settings".
-    - Navigate to the "Security" tab.
-    - Click "New Access Token".
-    - Give your token a name (e.g., "GitHub Actions") and set the appropriate permissions (at least "Read & Write").
-    - Copy the generated token (you won't be able to see it again).
+| Tag | Meaning |
+|---|---|
+| `v0.11.7.1` | First fork release on top of upstream `v0.11.7` |
+| `v0.11.7.2` | Second fork release on the same base |
+| `v0.11.8.1` | First fork release after merging upstream `v0.11.8` |
 
-3. **Add Docker Hub Credentials to GitHub Secrets**:
-    - Go to your GitHub repository.
-    - Click on "Settings" > "Secrets and variables" > "Actions".
-    - Click "New repository secret".
-    - Add the following secrets:
-     - Name: `DOCKERHUB_USERNAME`, Value: Your Docker Hub username
-     - Name: `DOCKERHUB_TOKEN`, Value: The access token you generated in the previous step
+Tags sort correctly between upstream's: `v0.11.7` < `v0.11.7.1` < `v0.11.8`.
 
-4. **Verify the Workflow**:
-    - The workflow file is located at `.github/workflows/docker-publish.yml`.
-    - It's already configured to build and push Docker images to Docker Hub.
-    - You can customize it further if needed.
+## One-time setup
 
-5. **Trigger the Workflow**:
-    - Push a change to the `master` branch or create a new tag to trigger the workflow.
-    - Go to the "Actions" tab in your GitHub repository to monitor the workflow's progress.
+1. **Enable Actions.** GitHub disables workflows on a fork until you allow them: open the **Actions** tab of `drygoatair/speakr` and choose "I understand my workflows, go ahead and enable them".
+2. **Check the token's rights.** Under **Settings > Actions > General > Workflow permissions**, "Read repository contents and packages permissions" is enough: each build job asks for `packages: write` itself.
+3. **Make the package public** after the first successful push. A new package is private. Open it from the repository's **Packages** section, then **Package settings > Change visibility > Public**. Until then only you can pull it.
 
-### Using the Published Docker Images
+## Publishing a release
 
-Once the images are published to Docker Hub, you can use them in your docker-compose.yml file:
+```bash
+python scripts/update_version.py v0.11.7.1   # writes VERSION and the README badge, offers to tag
+git add VERSION README.md
+git commit -m "Release v0.11.7.1"
+git push
+```
+
+Then create the release at **Releases > Draft a new release**, choose or create
+the tag `v0.11.7.1` on `master`, and press **Publish release**. Follow the run
+in the Actions tab. The full image takes the longest, because PyTorch is built
+for two architectures.
+
+## Using the images
 
 ```yaml
-version: '3.8'
-
 services:
   app:
-    image: learnedmachine/speakr:latest
+    image: ghcr.io/drygoatair/speakr:latest   # or :lite, or a version such as :0.11.7.1
     container_name: speakr
     restart: unless-stopped
     ports:
@@ -74,16 +72,13 @@ services:
       - .env
 ```
 
-### Versioning Strategy
+```bash
+docker pull ghcr.io/drygoatair/speakr:latest
+```
 
-To create a new version of your application:
+To roll back, pin the previous version tag, for example `ghcr.io/drygoatair/speakr:0.11.7.1`.
 
-1. Make your changes and commit them to the repository.
-2. Create a new tag following semantic versioning:
-    ```bash
-    git tag v1.0.0  # Replace with the appropriate version number
-    git push origin v1.0.0
-    ```
-3. The GitHub Actions workflow will automatically build and publish a new Docker image with the appropriate version tags.
+## Keeping the fork in sync
 
-This allows users to choose between using the latest version (`learnedmachine/speakr:latest`) or a specific version (`learnedmachine/speakr:1.0.0`).
+See [`FORK.md`](https://github.com/drygoatair/speakr/blob/master/FORK.md) in the
+repository root for what this fork changes and how to merge upstream releases.

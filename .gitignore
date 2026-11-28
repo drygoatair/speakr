@@ -21,12 +21,17 @@ changes.txt
 !CONTRIBUTING.md
 !.github/CLA-SETUP.md
 !docs/**/*.md
+!FORK.md
+!AGENTS.md
+!CLAUDE.md
 docker-compose.dev.yml
 docker-compose.lite.yml
 docker-compose.postgres.yml
 .clinerules
 temp/
-.claude/
+.claude/*
+!.claude/skills/
+!.claude/skills/**/*.md
 
 # Offline vendor dependencies (downloaded during Docker build)
 static/vendor/

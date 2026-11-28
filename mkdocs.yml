@@ -120,7 +120,7 @@ extra:
     - icon: fontawesome/brands/github
       link: https://github.com/murtaza-nasir/speakr
     - icon: fontawesome/brands/docker
-      link: https://hub.docker.com/r/learnedmachine/speakr
+      link: https://github.com/drygoatair/speakr/pkgs/container/speakr
   
   analytics:
     provider: google

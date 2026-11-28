@@ -1,23 +1,23 @@
 name: Docker Build and Publish
 
-# Publishing is owned by this GitHub workflow. It builds and pushes the
-# multi-arch images to Docker Hub when a GitHub Release is published, on public
-# runners with auditable build logs and provenance attestation. Building images
-# on public CI rather than a private runner lets anyone verify exactly how a
-# published image was produced and from which commit. The Forgejo
-# docker-publish workflow is kept as a manual fallback only (workflow_dispatch),
-# so the same tag is never published twice. To hand CD back to Forgejo, restore
-# its `push: tags` trigger and comment out the `release` trigger below.
+# FORK: this fork publishes to the GitHub Container Registry (ghcr.io), not
+# Docker Hub. The upstream workflow logged in to Docker Hub with repository
+# secrets; this one uses the built-in GITHUB_TOKEN, so no secrets are needed.
+# See FORK.md before merging upstream changes to this file.
+#
+# It builds and pushes the multi-arch images when a GitHub Release is
+# published, on public runners with auditable build logs and provenance
+# attestation.
 on:
   release:
     types: [published]
   workflow_dispatch:
 
 env:
-  # Use docker.io for Docker Hub if empty
-  REGISTRY: docker.io
-  # Use explicit image name instead of github.repository
-  IMAGE_NAME: learnedmachine/speakr
+  # GitHub Container Registry
+  REGISTRY: ghcr.io
+  # Explicit and lowercase, as ghcr.io requires
+  IMAGE_NAME: drygoatair/speakr
 
 # Read-only by default; a job that needs more declares it
 permissions:
@@ -134,14 +134,14 @@ jobs:
       # Set up Docker Buildx
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      # Login to Docker Hub
+      # Log in to ghcr.io with the workflow's own token
       - name: Log into registry ${{ env.REGISTRY }}
         if: github.event_name != 'pull_request'
         uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         with:
           registry: ${{ env.REGISTRY }}
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       # Extract metadata (tags, labels) for Docker
       - name: Extract Docker metadata
@@ -195,14 +195,14 @@ jobs:
       # Set up Docker Buildx
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      # Login to Docker Hub
+      # Log in to ghcr.io with the workflow's own token
       - name: Log into registry ${{ env.REGISTRY }}
         if: github.event_name != 'pull_request'
         uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         with:
           registry: ${{ env.REGISTRY }}
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       # Extract metadata for lite image
       - name: Extract Docker metadata (lite)

@@ -11,7 +11,7 @@ Inquire Mode is the search behind the [Ask Ambrose](../user-guide/inquire-mode.m
 This approach goes beyond simple keyword matching. The system understands that "budget concerns" relates to "financial constraints" and "cost overruns" even though the exact words differ. This semantic understanding makes Inquire Mode powerful for discovering information that users might not remember precisely.
 
 !!! note "Lightweight Image"
-    The `lite` Docker image (`learnedmachine/speakr:lite`) ships without the local sentence-transformers model. Two options to enable semantic search on lite:
+    The `lite` Docker image (`ghcr.io/drygoatair/speakr:lite`) ships without the local sentence-transformers model. Two options to enable semantic search on lite:
     - Set `EMBEDDING_BASE_URL` to an OpenAI-compatible embeddings endpoint (vLLM, OpenRouter, OpenAI, etc.). Inquire Mode then runs in full semantic-search mode using API-generated vectors. See [Model Configuration](model-configuration.md#configurable-embedding-model) for setup.
     - Switch to the `latest` image tag, which includes the local sentence-transformers model.
 

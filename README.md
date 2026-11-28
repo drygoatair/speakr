@@ -7,17 +7,16 @@
 
 <p align="center">
   <a href="https://www.gnu.org/licenses/agpl-3.0"><img alt="AGPL v3" src="https://img.shields.io/badge/License-AGPL_v3-blue.svg"></a>
-  <a href="https://github.com/murtaza-nasir/speakr/actions/workflows/docker-publish.yml"><img alt="Docker Build" src="https://github.com/murtaza-nasir/speakr/actions/workflows/docker-publish.yml/badge.svg"></a>
-  <a href="https://hub.docker.com/r/learnedmachine/speakr"><img alt="Docker Pulls" src="https://img.shields.io/docker/pulls/learnedmachine/speakr"></a>
-  <a href="https://github.com/murtaza-nasir/speakr/releases/latest"><img alt="Latest Version" src="https://img.shields.io/badge/version-0.11.7-brightgreen.svg"></a>
+  <a href="https://github.com/drygoatair/speakr/actions/workflows/docker-publish.yml"><img alt="Docker Build" src="https://github.com/drygoatair/speakr/actions/workflows/docker-publish.yml/badge.svg"></a>
+  <a href="https://github.com/drygoatair/speakr/releases/latest"><img alt="Latest Version" src="https://img.shields.io/badge/version-0.11.7-brightgreen.svg"></a>
 </p>
 
 <p align="center">
   <a href="https://murtaza-nasir.github.io/speakr">Documentation</a> •
   <a href="https://murtaza-nasir.github.io/speakr/getting-started">Quick Start</a> •
   <a href="https://murtaza-nasir.github.io/speakr/screenshots">Screenshots</a> •
-  <a href="https://hub.docker.com/r/learnedmachine/speakr">Docker Hub</a> •
-  <a href="https://github.com/murtaza-nasir/speakr/releases">Releases</a>
+  <a href="https://github.com/drygoatair/speakr/pkgs/container/speakr">Container images</a> •
+  <a href="https://github.com/drygoatair/speakr/releases">Releases</a>
 </p>
 
 ---
@@ -138,10 +137,10 @@ The order can matter - start with format tags, then add focus tags for best resu
 mkdir speakr && cd speakr
 
 # Download docker-compose configuration:
-wget https://raw.githubusercontent.com/murtaza-nasir/speakr/master/config/docker-compose.example.yml -O docker-compose.yml
+wget https://raw.githubusercontent.com/drygoatair/speakr/master/config/docker-compose.example.yml -O docker-compose.yml
 
 # Download the environment template:
-wget https://raw.githubusercontent.com/murtaza-nasir/speakr/master/config/env.transcription.example -O .env
+wget https://raw.githubusercontent.com/drygoatair/speakr/master/config/env.transcription.example -O .env
 
 # Configure your API keys and launch
 nano .env
@@ -150,7 +149,7 @@ docker compose up -d
 # Access at http://localhost:8899
 ```
 
-> **Lightweight image:** Use `learnedmachine/speakr:lite` for a smaller image (~725MB vs ~4.4GB) that skips PyTorch. All features work normally — only Inquire Mode's semantic search falls back to basic text search.
+> **Lightweight image:** Use `ghcr.io/drygoatair/speakr:lite` for a smaller image (~725MB vs ~4.4GB) that skips PyTorch. All features work normally — only Inquire Mode's semantic search falls back to basic text search.
 
 **Required API Keys:**
 - `TRANSCRIPTION_API_KEY` - For speech-to-text (OpenAI) or `ASR_BASE_URL` for self-hosted
