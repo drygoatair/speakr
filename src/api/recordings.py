@@ -17,9 +17,9 @@ from werkzeug.utils import secure_filename
 from werkzeug.exceptions import RequestEntityTooLarge
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from urllib.parse import quote
 
 from src.database import db
+from src.utils.filenames import content_disposition, download_extension, download_fallback_name
 from src.services.recording_deletion import delete_recording_completely, cleanup_orphaned_speakers_quietly
 from src.models import *
 from src.utils import *
@@ -53,8 +53,8 @@ from src.services.document import (
 from src.services.llm import call_chat_completion, get_chat_config, process_streaming_with_thinking, TokenBudgetExceeded
 from src.services.embeddings import process_recording_chunks
 from src.file_exporter import export_recording
-from src.utils.mime import (served_media_mime, sandbox_media_response, stale_media_request,
-                            stale_media_response, versioned_media_response)
+from src.utils.mime import (served_media_mime, recording_media_response,
+                            stale_media_redirect_response)
 from src.utils.search import LIKE_ESCAPE, contains_pattern, text_contains, transcript_contains
 from src.services.storage import get_storage_service
 from src.services.recording_ingestion import ingest
@@ -206,18 +206,8 @@ def download_transcript_with_template(recording_id):
         # Strip only what is illegal in a filename; keep non-ASCII titles intact
         # and advertise them through RFC 5987 filename* (same approach as the
         # summary/chat/notes downloads below).
-        filename = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '', filename)
-        filename = re.sub(r'\s+', ' ', filename).strip() or f'transcript-{recording_id}.{ext}'
         response.headers['Content-Type'] = content_type
-        try:
-            filename.encode('ascii')
-            response.headers['Content-Disposition'] = f'attachment; filename="{filename}"'
-        except UnicodeEncodeError:
-            ascii_fallback = f'transcript-{recording_id}.{ext}'
-            response.headers['Content-Disposition'] = (
-                f'attachment; filename="{ascii_fallback}"; '
-                + "filename*=UTF-8''" + quote(filename, safe='')
-            )
+        response.headers['Content-Disposition'] = content_disposition(filename, f'transcript-{recording_id}.{ext}')
 
         return response
 
@@ -850,10 +840,14 @@ def update_transcript(recording_id):
 
 @recordings_bp.route('/recording/<int:recording_id>/auto_identify_speakers', methods=['POST'])
 @login_required
-def auto_identify_speakers(recording_id):
+def auto_identify_speakers(recording_id, *, include_error_detail=True):
     """
     Automatically identifies speakers in a transcription using an LLM.
     Strips existing names and re-identifies all speakers from scratch.
+
+    The v1 API route delegates here with ``include_error_detail=False`` so its
+    error contract keeps the generic ``unexpected_error`` body and does not
+    quote the transcript back.
     """
     from src.services.speaker_identification import identify_speakers_from_transcript
     from src.services.llm import LLMNotConfiguredError
@@ -890,8 +884,10 @@ def auto_identify_speakers(recording_id):
         # and the traceback at DEBUG; the answer has the provider's short message.
         log_failure(current_app.logger, 'error',
                     f"Error during auto speaker identification for recording {recording_id}", e, traceback=True)
-        return jsonify(api_error('unexpected_error_detail',
-                                 detail=user_error_text(e, db.session.get(Recording, recording_id)))), 500
+        if include_error_detail:
+            return jsonify(api_error('unexpected_error_detail',
+                                     detail=user_error_text(e, db.session.get(Recording, recording_id)))), 500
+        return jsonify(api_error('unexpected_error')), 500
 
 # --- Chat with Transcription ---
 
@@ -2049,27 +2045,40 @@ def translate_transcription(recording_id):
         current_app.logger.error(f"Error starting translation for recording {recording_id}: {e}", exc_info=True)
         return jsonify(api_error('unexpected_error_updating_transcription')), 500
 
+
+def _toggle_personal_flag(recording_id, getter, setter, response_key, label):
+    """Flip one personal flag for the viewer and answer its new value.
+
+    Inbox, highlight and archive differ only in which value they read, which
+    setter they call and the key they answer, so the load, view-access check,
+    commit, rollback and error log stay in one place. A personal flag needs
+    view access, not edit.
+    """
+    try:
+        recording = db.session.get(Recording, recording_id)
+        if not recording or not has_recording_access(recording, current_user):
+            return jsonify(api_error('recording_not_found')), 404
+
+        value = setter(recording, current_user, not getter(recording, current_user))
+        return jsonify({'success': True, response_key: value})
+    except Exception as e:
+        db.session.rollback()
+        current_app.logger.error(f"Error toggling {label} for recording {recording_id}: {e}", exc_info=True)
+        return jsonify(api_error('unexpected_error')), 500
+
+
 # Toggle inbox status endpoint
 
 
 @recordings_bp.route('/recording/<int:recording_id>/toggle_inbox', methods=['POST'])
 @login_required
 def toggle_inbox(recording_id):
-    try:
-        recording = db.session.get(Recording, recording_id)
-        # Only require view access (not edit) - users can manage their own inbox status
-        if not recording or not has_recording_access(recording, current_user):
-            return jsonify(api_error('recording_not_found')), 404
+    return _toggle_personal_flag(
+        recording_id,
+        lambda recording, user: get_user_recording_status(recording, user)[0],
+        lambda recording, user, value: set_user_recording_status(recording, user, is_inbox=value)[0],
+        'is_inbox', 'inbox status')
 
-        # Get current status and toggle it
-        current_inbox, current_highlighted = get_user_recording_status(recording, current_user)
-        new_inbox, new_highlighted = set_user_recording_status(recording, current_user, is_inbox=not current_inbox)
-
-        return jsonify({'success': True, 'is_inbox': new_inbox})
-    except Exception as e:
-        db.session.rollback()
-        current_app.logger.error(f"Error toggling inbox status for recording {recording_id}: {e}", exc_info=True)
-        return jsonify(api_error('unexpected_error')), 500
 
 # Toggle highlighted status endpoint
 
@@ -2077,41 +2086,19 @@ def toggle_inbox(recording_id):
 @recordings_bp.route('/recording/<int:recording_id>/toggle_highlight', methods=['POST'])
 @login_required
 def toggle_highlight(recording_id):
-    try:
-        recording = db.session.get(Recording, recording_id)
-        # Only require view access (not edit) - users can manage their own highlight status
-        if not recording or not has_recording_access(recording, current_user):
-            return jsonify(api_error('recording_not_found')), 404
-
-        # Get current status and toggle it
-        current_inbox, current_highlighted = get_user_recording_status(recording, current_user)
-        new_inbox, new_highlighted = set_user_recording_status(recording, current_user, is_highlighted=not current_highlighted)
-
-        return jsonify({'success': True, 'is_highlighted': new_highlighted})
-    except Exception as e:
-        db.session.rollback()
-        current_app.logger.error(f"Error toggling highlighted status for recording {recording_id}: {e}", exc_info=True)
-        return jsonify(api_error('unexpected_error')), 500
-
-
+    return _toggle_personal_flag(
+        recording_id,
+        lambda recording, user: get_user_recording_status(recording, user)[1],
+        lambda recording, user, value: set_user_recording_status(recording, user, is_highlighted=value)[1],
+        'is_highlighted', 'highlighted status')
 
 
 @recordings_bp.route('/recording/<int:recording_id>/toggle_archive', methods=['POST'])
 @login_required
 def toggle_archive(recording_id):
     """Archive or unarchive a recording for the current user (#394)."""
-    try:
-        recording = db.session.get(Recording, recording_id)
-        # Like inbox and star, archiving is personal and needs only view access.
-        if not recording or not has_recording_access(recording, current_user):
-            return jsonify(api_error('recording_not_found')), 404
-        from src.services.recording_state import get_user_archived, set_user_archived
-        new_value = set_user_archived(recording, current_user, not get_user_archived(recording, current_user))
-        return jsonify({'success': True, 'is_archived': new_value})
-    except Exception as e:
-        db.session.rollback()
-        current_app.logger.error(f"Error toggling archive for recording {recording_id}: {e}", exc_info=True)
-        return jsonify(api_error('unexpected_error')), 500
+    from src.services.recording_state import get_user_archived, set_user_archived
+    return _toggle_personal_flag(recording_id, get_user_archived, set_user_archived, 'is_archived', 'archive')
 
 
 @recordings_bp.route('/recording/<int:recording_id>/delete_audio', methods=['POST'])
@@ -2509,7 +2496,8 @@ def _upload_incognito_request():
         request_dir = incognito_temp.new_request_dir()
         with tempfile.NamedTemporaryFile(delete=False, suffix=_ext, dir=request_dir) as tmp:
             temp_filepath = tmp.name
-            file.save(temp_filepath)
+            from src.services.recording_source import UPLOAD_BUFFER_BYTES
+            file.save(temp_filepath, buffer_size=UPLOAD_BUFFER_BYTES)
             incognito_log.info(f"[Incognito] Temp file saved: {temp_filepath}")
 
         # Cut before transcription. A bad range is the same 400 a normal
@@ -3018,6 +3006,9 @@ def get_recording_detail(recording_id):
 
 
 @recordings_bp.route('/recording/<int:recording_id>/status', methods=['GET'])
+# The older address answers with the same small object; it once returned the
+# whole recording on every poll (#728).
+@recordings_bp.route('/status/<int:recording_id>', methods=['GET'])
 @login_required
 def get_recording_status_only(recording_id):
     """
@@ -3369,28 +3360,6 @@ def clear_failed_jobs():
         return jsonify(api_error('unexpected_error')), 500
 
 
-@recordings_bp.route('/status/<int:recording_id>', methods=['GET'])
-@login_required
-def get_status(recording_id):
-    """Endpoint to check the transcription/summarization status (full recording data)."""
-    try:
-        recording = db.session.get(Recording, recording_id)
-        if not recording or not has_recording_access(recording, current_user):
-            return jsonify(api_error('recording_not_found')), 404
-
-        # Ensure events are loaded (refresh the recording to get latest relationships)
-        db.session.refresh(recording)
-
-        # Get recording dict and enrich with per-user status
-        recording_dict = recording.to_dict(viewer_user=current_user)
-        enrich_recording_dict_with_user_status(recording_dict, recording, current_user)
-
-        return jsonify(recording_dict)
-    except Exception as e:
-        current_app.logger.error(f"Error fetching status for recording {recording_id}: {e}", exc_info=True)
-        return jsonify(api_error('unexpected_error')), 500
-
-
 def _playable_recording(recording_id):
     """The recording when the current user may play its audio, else None.
 
@@ -3473,46 +3442,37 @@ def get_audio(recording_id):
 
         # Check if download is requested
         download = request.args.get('download', 'false').lower() == 'true'
+        serve_mime = served_media_mime(recording.mime_type, recording.audio_path)
         download_name = None
         if download:
             # Generate filename from recording title or use default
             filename = recording.title or f'recording_{recording_id}'
-            # Sanitize filename and add extension
+            # Sanitize filename; the extension is the stored format's (#762)
             filename = "".join(c for c in filename if c.isalnum() or c in (' ', '-', '_')).strip()
-            ext = os.path.splitext(recording.original_filename or '')[1] or '.mp3'
+            ext = download_extension(serve_mime, recording.audio_path, recording.original_filename)
             download_name = f"{filename}{ext}"
-
-        serve_mime = served_media_mime(recording.mime_type, recording.audio_path)
         delivery = storage.get_audio_delivery(
             recording.audio_path,
             download=download,
             mime_type=serve_mime,
             download_name=download_name,
+            fallback_name=download_fallback_name(f'recording-{recording_id}', download_name),
             is_public=False,
         )
 
         if delivery.mode == 'redirect_url':
-            # The object store compares If-Range with its own ETag: a range
-            # under an earlier revision is refused here (#707)
-            if not download and stale_media_request(recording):
-                return stale_media_response(recording)
+            # A range under an earlier revision is refused here (#707)
+            rejection = stale_media_redirect_response(recording, download=download)
+            if rejection is not None:
+                return rejection
             return redirect(delivery.url, code=302)
 
         if not delivery.local_path or not os.path.exists(delivery.local_path):
             current_app.logger.error(f"Audio file of recording {recording.id} missing from server: {loggable_locator(recording.audio_path)}")
             return jsonify(api_error('audio_file_missing')), 404
 
-        if download:
-            return sandbox_media_response(send_file(
-                delivery.local_path,
-                as_attachment=True,
-                download_name=download_name,
-                mimetype=serve_mime,
-                conditional=True,
-            ))
-
-        return versioned_media_response(send_file(delivery.local_path, mimetype=serve_mime, conditional=True),
-                                        recording)
+        return recording_media_response(recording, delivery.local_path, serve_mime,
+                                        download=download, download_name=download_name)
     except HTTPException:
         # A range past the end stays a 416 with its Content-Range (#703)
         raise

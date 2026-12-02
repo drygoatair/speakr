@@ -8,7 +8,7 @@
 <p align="center">
   <a href="https://www.gnu.org/licenses/agpl-3.0"><img alt="AGPL v3" src="https://img.shields.io/badge/License-AGPL_v3-blue.svg"></a>
   <a href="https://github.com/drygoatair/speakr/actions/workflows/docker-publish.yml"><img alt="Docker Build" src="https://github.com/drygoatair/speakr/actions/workflows/docker-publish.yml/badge.svg"></a>
-  <a href="https://github.com/drygoatair/speakr/releases/latest"><img alt="Latest Version" src="https://img.shields.io/badge/version-0.11.7.1-brightgreen.svg"></a>
+  <a href="https://github.com/drygoatair/speakr/releases/latest"><img alt="Latest Version" src="https://img.shields.io/badge/version-0.11.10.1-brightgreen.svg"></a>
 </p>
 
 <p align="center">
@@ -140,7 +140,7 @@ mkdir speakr && cd speakr
 wget https://raw.githubusercontent.com/drygoatair/speakr/master/config/docker-compose.example.yml -O docker-compose.yml
 
 # Download the environment template:
-wget https://raw.githubusercontent.com/drygoatair/speakr/master/config/env.transcription.example -O .env
+wget https://raw.githubusercontent.com/drygoatair/speakr/master/config/env.example -O .env
 
 # Configure your API keys and launch
 nano .env
@@ -149,7 +149,7 @@ docker compose up -d
 # Access at http://localhost:8899
 ```
 
-> **Lightweight image:** Use `ghcr.io/drygoatair/speakr:lite` for a smaller image (~725MB vs ~4.4GB) that skips PyTorch. All features work normally — only Inquire Mode's semantic search falls back to basic text search.
+> **Lightweight image:** Use `ghcr.io/drygoatair/speakr:lite` for a smaller image (~725MB vs ~4.4GB) that skips PyTorch. All features work normally. Inquire Mode uses basic text search unless you set `EMBEDDING_BASE_URL` to an OpenAI-compatible embedding provider.
 
 **Required API Keys:**
 - `TRANSCRIPTION_API_KEY` - For speech-to-text (OpenAI) or `ASR_BASE_URL` for self-hosted
@@ -237,26 +237,26 @@ Complete documentation is available at **[murtaza-nasir.github.io/speakr](https:
 - [Troubleshooting](https://murtaza-nasir.github.io/speakr/troubleshooting) - Common issues and solutions
 - [FAQ](https://murtaza-nasir.github.io/speakr/faq) - Frequently asked questions
 
-## Latest Release (v0.11.7)
+## Latest Release (v0.11.10)
 
-- A security fix for SSO account linking on shared browsers (GHSA-w7wf-8p3w-rmj7).
-- The players are loaded with the new file when an open recording is converted, trimmed or reprocessed.
-- The Loading overlay is removed before the startup requests are completed.
+- Each entry in the copies dialog shows the kept span and length of that copy, and copies with the same audio are marked.
+- A downloaded recording ends in the extension of the stored format, and non-ASCII characters in download names are kept.
+- When a script is added to each page by a proxy, such as Cloudflare Web Analytics, the sign-in page is no longer reloaded repeatedly.
 
-### v0.11.6
+### v0.11.9
 
-- Transcription models are managed in one section of System settings, where each model has its own connector, address and key, and can be tested before it is offered to users.
-- A span of each uploaded file can be kept before it is transcribed.
-- audio.cpp servers are supported as a transcription connector, with speaker labels when the model assigns them.
+- Microsoft Entra ID can be used for the System OAuth connection from Open WebUI to Speakr.
+- A recording that exceeds the storage quota is kept in the browser and uploaded again after other recordings are deleted.
+- `APP_BASE_URL` is required for password-reset and verification emails, and several security and reliability issues were fixed.
 
-### v0.11.5
+### v0.11.8
 
-- API tokens in the `?token=` query parameter are refused by default. `API_QUERY_TOKENS_ENABLED=true` accepts them again.
-- Password reset and verification links are stored as hashes and can be used once, and CSRF checks, markup escaping and webhook delivery are hardened.
-- Push notifications can be enabled again, and their keys are kept across updates.
+- Pages load faster, and long videos from OBS and phones start and seek without delay.
+- An optional API key can be set for the audio.cpp connector.
+- A temporary server error during startup no longer leaves the app on Loading.
 
 
-[Full release notes](https://github.com/murtaza-nasir/speakr/releases/tag/v0.11.7) · [All releases](https://github.com/murtaza-nasir/speakr/releases)
+[Full release notes](https://github.com/murtaza-nasir/speakr/releases/tag/v0.11.10) · [All releases](https://github.com/murtaza-nasir/speakr/releases)
 
 ## Screenshots
 

@@ -439,6 +439,9 @@ class ConnectorRegistry:
                 max_duration = 0
             return {
                 'base_url': base_url,
+                # Optional: audio.cpp itself checks no key, a proxy in front
+                # of it (LocalAI, llama-swap) may.
+                'api_key': os.environ.get('TRANSCRIPTION_API_KEY', ''),
                 # The id of a model in the audiocpp_server config.
                 'model': os.environ.get('TRANSCRIPTION_MODEL', ''),
                 # On when the model assigns speaker labels (VibeVoice ASR, Nemotron 3
@@ -530,6 +533,23 @@ def get_registry() -> ConnectorRegistry:
     if _registry is None:
         _registry = ConnectorRegistry()
     return _registry
+
+
+def asr_endpoint_in_use() -> bool:
+    """Whether uploads go to an ASR endpoint (whisper-asr-webservice, WhisperX).
+
+    The active connector decides, so an instance configured with ASR_BASE_URL
+    or TRANSCRIPTION_CONNECTOR=asr_endpoint counts. The deprecated
+    USE_ASR_ENDPOINT flag still counts on its own (#754).
+    """
+    if os.environ.get('USE_ASR_ENDPOINT', 'false').lower() == 'true':
+        return True
+    try:
+        from .connectors.asr_endpoint import ASREndpointConnector
+        return isinstance(get_registry().get_active_connector(), ASREndpointConnector)
+    except Exception as e:
+        logger.warning(f"Could not determine the active transcription connector: {e}")
+        return False
 
 
 # Convenience aliases

@@ -14,7 +14,7 @@ import json
 import threading
 import time
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional, Dict, Any, List
 from contextlib import contextmanager
 
@@ -29,6 +29,19 @@ SUMMARY_WORKERS = int(os.environ.get('SUMMARY_QUEUE_WORKERS', '2'))
 INDEX_WORKERS = int(os.environ.get('INDEX_QUEUE_WORKERS', '1'))
 CONVERT_WORKERS = int(os.environ.get('CONVERT_QUEUE_WORKERS', '2'))
 MAX_RETRIES = int(os.environ.get('JOB_MAX_RETRIES', '3'))
+# The delay before a retry after a transient failure: 5 s after the first
+# failed attempt, then twice as long after each further one, at most 5 min
+# (#756).
+RETRY_BASE_DELAY_SECONDS = 5
+RETRY_MAX_DELAY_SECONDS = 300
+
+
+def retry_delay_seconds(retry_count):
+    """Seconds to wait before the next attempt, after retry_count failed attempts."""
+    exponent = max(retry_count - 1, 0)
+    if exponent >= 16:
+        return RETRY_MAX_DELAY_SECONDS
+    return min(RETRY_BASE_DELAY_SECONDS * 2 ** exponent, RETRY_MAX_DELAY_SECONDS)
 POLL_INTERVAL = 1.0  # seconds between checking for new jobs
 
 # Job type categories.
@@ -349,8 +362,12 @@ class FairJobQueue:
                 from src.models import ProcessingJob
 
                 try:
-                    order = self.turn_order(job_types)
-                    candidate_job = order[0] if order else None
+                    # A job waiting out its retry delay keeps its place in
+                    # line, but the next one is claimed meanwhile (#756).
+                    now = datetime.utcnow()
+                    candidate_job = next(
+                        (job for job in self.turn_order(job_types)
+                         if job.retry_after_at is None or job.retry_after_at <= now), None)
 
                     if candidate_job:
                         # Atomically claim the job - only succeeds if status is still 'queued'
@@ -364,7 +381,7 @@ class FairJobQueue:
                                 ProcessingJob.status == 'queued'  # Critical: only claim if still queued
                             )
                             # A retried job reports its progress from 0 again.
-                            .values(status='processing', started_at=claim_time,
+                            .values(status='processing', started_at=claim_time, retry_after_at=None,
                                     progress_done=None, progress_total=None,
                                     progress_kind=None, stage=None, stage_detail=None)
                         )
@@ -540,6 +557,8 @@ class FairJobQueue:
                     return
                 job.status = 'completed'
                 job.completed_at = datetime.utcnow()
+                # The error of an earlier attempt is not this job's outcome.
+                job.error_message = None
                 # A cancel that arrived after the last safe point came too
                 # late: the job is complete. The state kept for a cancel is
                 # a copy of the old transcript and is not kept any longer.
@@ -681,7 +700,9 @@ class FairJobQueue:
                             # Re-queue for retry
                             job.status = 'queued'
                             job.started_at = None
-                            logger.info(f"Job {job_id} re-queued for retry ({job.retry_count}/{MAX_RETRIES})")
+                            delay = retry_delay_seconds(job.retry_count)
+                            job.retry_after_at = datetime.utcnow() + timedelta(seconds=delay)
+                            logger.info(f"Job {job_id} re-queued for retry ({job.retry_count}/{MAX_RETRIES}) in {delay}s")
                             if isinstance(e, SummaryStepFailed):
                                 # The summary step set FAILED before the queue
                                 # decided to retry; the summary is still pending.
@@ -888,9 +909,19 @@ class FairJobQueue:
         Returns the error message of a failure without retry (an empty
         transcript, an exhausted transcription budget), else None.
         """
-        from src.tasks.processing import transcribe_audio_task
+        from src.tasks.processing import transcribe_audio_task, transcript_is_stored, finish_stored_transcript
         from flask import current_app
         from src.services.storage import get_storage_service
+
+        # An earlier attempt of this upload's transcription stored the
+        # transcript, and a later step of the queue failed (the completion
+        # commit, #721). The transcript is kept: no second ASR run, and the
+        # audio is not fetched again. A reprocess is another job type and
+        # always runs ASR.
+        if job_type == 'transcribe' and job.is_new_upload and transcript_is_stored(recording):
+            logger.info(f"Job {job.id}: recording {recording.id} has its transcript already; "
+                        f"finishing without a second transcription")
+            return finish_stored_transcript(recording.id)
 
         storage = get_storage_service()
         audio_path = (recording.audio_path or '').strip()
@@ -1334,11 +1365,20 @@ class FairJobQueue:
                 ProcessingJob.job_type.notin_(BACKGROUND_JOBS)
             ).first()
 
-            if not job:
-                return None
+            return self.position_of_job(job)
 
+    def position_of_job(self, job) -> Optional[int]:
+        """Place of an already loaded job among the queued jobs of its queue
+        (1 = next); None when the job is missing or not queued."""
+        if job is None or job.status != 'queued':
+            return None
+        with self._app_context(reuse=True):
             order = self.turn_order(jobs_for_queue(queue_name_for(job.job_type)))
-            return next(i for i, queued in enumerate(order, 1) if queued.id == job.id)
+            return next((i for i, queued in enumerate(order, 1) if queued.id == job.id), None)
+
+    def stage_of_job(self, job) -> Optional[str]:
+        """The stage name of an already loaded job (see get_stage)."""
+        return self.STAGES.get(queue_name_for(job.job_type)) if job else None
 
     # Names of the queues as the API reports a recording's stage.
     STAGES = {'convert': 'conversion', 'transcription': 'transcription', 'summary': 'summary'}
@@ -1350,8 +1390,7 @@ class FairJobQueue:
         Background jobs (translation, Inquire chunks) are not the recording's
         stage.
         """
-        job = self.get_active_job(recording_id)
-        return self.STAGES.get(queue_name_for(job.job_type)) if job else None
+        return self.stage_of_job(self.get_active_job(recording_id))
 
     def get_active_job(self, recording_id: int):
         """The recording's waiting or running job, the newest when it has
@@ -1365,6 +1404,19 @@ class FairJobQueue:
                 ProcessingJob.status.in_(['queued', 'processing']),
                 ProcessingJob.job_type.notin_(BACKGROUND_JOBS)
             ).order_by(ProcessingJob.id.desc()).first()
+
+    def get_active_jobs(self, recording_id: int) -> list:
+        """All of the recording's waiting or running jobs, newest first, in
+        one query. The first is get_active_job; the last waiting one is the
+        job get_position_in_queue places. Background jobs are not counted."""
+        with self._app_context(reuse=True):
+            from src.models import ProcessingJob
+
+            return ProcessingJob.query.filter(
+                ProcessingJob.recording_id == recording_id,
+                ProcessingJob.status.in_(['queued', 'processing']),
+                ProcessingJob.job_type.notin_(BACKGROUND_JOBS)
+            ).order_by(ProcessingJob.id.desc()).all()
 
     def get_job_for_recording(self, recording_id: int):
         """Get the active job for a recording."""

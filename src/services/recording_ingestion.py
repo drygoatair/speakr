@@ -87,7 +87,7 @@ from src.utils.ffprobe import (
 )
 from src.utils.filenames import shorten_filename
 from src.utils.localization import api_error, format_number, translate
-from src.utils.mime import guess_media_type, served_media_mime
+from src.utils.mime import stored_media_mime
 from src.utils.titles import resolve_upload_title, upload_title_source
 
 
@@ -716,8 +716,8 @@ def convert_upload_in_request(filepath, *, original_filename, codec_info,
     cannot decode the file, the staging copy is removed and error_response
     holds the answer (500, 500 or 400) for the caller to return.
     """
-    # Read from src.api.recordings at call time: its routes use it too.
-    from src.api.recordings import USE_ASR_ENDPOINT
+    # The active connector decides, not the deprecated USE_ASR_ENDPOINT flag (#754).
+    from src.services.transcription.registry import asr_endpoint_in_use
 
     # Use shared conversion utility - handles ALL conversion needs (codec conversion + compression)
     try:
@@ -726,7 +726,7 @@ def convert_upload_in_request(filepath, *, original_filename, codec_info,
             original_filename=original_filename,
             codec_info=codec_info,
             needs_chunking=needs_chunking_for_processing,
-            is_asr_endpoint=USE_ASR_ENDPOINT,
+            is_asr_endpoint=asr_endpoint_in_use(),
             delete_original=True,
             connector_specs=connector_specs,  # Pass connector specs for codec restrictions
             keep_start=keep_start,
@@ -1196,12 +1196,15 @@ def ingest(
         enforce_size_policy(size_policy, enforce_upload_limits=enforce_upload_limits)
 
         # Storage quota (#413). A recording made in this browser was checked
-        # when it started and is not refused at the end, so it is never lost;
-        # only a signed-in browser can say so, never an API token.
-        from src.services.storage_quota import check_room, StorageQuotaExceeded
+        # when it started and is not refused at the end, so it is never lost.
+        # Only a signed-in browser can say so, never an API token, and only
+        # with the recorder session opened at the start, which this upload
+        # uses up (#744). Without one the upload gets the normal check.
+        from src.services.storage_quota import check_room, recorder_session_reserves, StorageQuotaExceeded
         from src.utils.token_auth import current_api_token
         recorded_in_app = (str(form.get('from_recorder', '')).lower() == 'true'
-                           and current_api_token() is None)
+                           and current_api_token() is None
+                           and recorder_session_reserves(owner, form.get('recording_session_id'), use=True))
         if not recorded_in_app:
             try:
                 check_room(owner, original_file_size)
@@ -1245,6 +1248,7 @@ def ingest(
 
         upload_probe = probe_upload(filepath=filepath, original_filename=original_filename)
         codec_info = upload_probe.codec_info
+        probed_filepath = filepath
         probe_error = upload_probe.probe_error
         has_video = upload_probe.has_video
 
@@ -1391,28 +1395,16 @@ def ingest(
 
         # (file_hash and duplicate_warning already computed above, before conversion)
 
-        # Determine MIME type of the final file
-        mime_type = guess_media_type(filepath)
-
-        # For a retained-video file, derive the MIME from the file's ACTUAL
-        # container via the shared probe-driven resolver (the same one the
-        # processing task uses) rather than the extension guess, which
-        # mislabels ambiguous containers — notably '.webm', registered as
-        # audio/webm in app.py — and would hide the video player in the UI.
-        # We already have codec_info from the probe above, so no second probe.
-        if keep_video_for_this_upload:
-            from src.utils.mime import resolve_media_mime
-            corrected = resolve_media_mime(filepath, codec_info=codec_info, has_video=True)
-            if corrected != mime_type:
-                current_app.logger.info(f"Resolved video mime {mime_type!r} -> {corrected!r} from container for {loggable_path(filepath)}")
-            mime_type = corrected
-
-        # The extension is the uploader's choice: an audio file named .html
-        # was stored as text/html (#438). A guess that is not audio or video
-        # is replaced by the type of the contents.
-        if not (mime_type or '').startswith(('audio/', 'video/')):
-            from src.utils.mime import resolve_media_mime
-            mime_type = served_media_mime(resolve_media_mime(filepath, codec_info=codec_info))
+        # The MIME type of the final file comes from its contents, through
+        # the probe-driven resolver the processing task and the stitch use
+        # (#759). The extension is the uploader's choice: an MP3 named .flac
+        # is audio/mpeg, an audio-only MP4 audio/mp4, and an audio file named
+        # .html is not text/html (#438). The extension counts only when the
+        # probe fails. A retained video stays a video. The upload probe
+        # describes the file only while no cut or conversion replaced it.
+        mime_probe = codec_info if filepath == probed_filepath else None
+        mime_type = stored_media_mime(filepath, codec_info=mime_probe,
+                                      has_video=True if keep_video_for_this_upload else None)
 
         current_app.logger.info(f"Final MIME type: {mime_type} for file {loggable_path(filepath)}")
 

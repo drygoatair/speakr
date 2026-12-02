@@ -499,7 +499,9 @@ elif _secret_key_action == 'ephemeral':
 # TRUSTED_PROXY_HOPS is the hop count; TRUSTED_PROXIES, when set, limits the
 # forwarded headers to requests from those peers (#498, #501).
 from src.utils.proxy import TrustedProxyMiddleware, log_proxy_trust
-app.wsgi_app = TrustedProxyMiddleware(app.wsgi_app)
+# Byte ranges seek to their start instead of reading the file up to it (#710).
+from src.utils.file_wrapper import SeekableFileWrapperMiddleware
+app.wsgi_app = TrustedProxyMiddleware(SeekableFileWrapperMiddleware(app.wsgi_app))
 log_proxy_trust()
 
 # --- Secure Session Cookie Configuration ---
@@ -1015,6 +1017,12 @@ _app_version = get_version()
 def inject_app_version():
     return {'app_version': _app_version}
 
+# js_module_url() and js_module_preload() for the templates: the entry files
+# of the JavaScript bundle (static/dist, scripts/build_js.sh) when it is
+# built, else the source modules under static/js (#725).
+from src.utils import js_bundle as _js_bundle
+_js_bundle.init_app(app, _app_version)
+
 from src.utils.assistant_limits import MAX_QUESTION_CHARS as _max_question_chars
 
 @app.context_processor
@@ -1179,7 +1187,7 @@ os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
 
 # Ensure upload and instance directories exist
 os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
-# Assuming the instance folder is handled correctly by Flask or created by setup.sh
+# Assuming the instance folder is handled correctly by Flask or created by the container entrypoint
 # os.makedirs(os.path.dirname(app.config['SQLALCHEMY_DATABASE_URI'].replace('sqlite:///', '/')), exist_ok=True)
 
 
@@ -1379,6 +1387,17 @@ def add_no_crawl_headers(response):
     This provides defense-in-depth alongside robots.txt and meta tags.
     """
     response.headers['X-Robots-Tag'] = 'noindex, nofollow, noarchive, nosnippet, noimageindex'
+    return response
+
+
+@app.after_request
+def add_static_release_header(response):
+    """Name the release of each static file (#712). The service worker
+    answers a transient error for an unversioned module with its cached copy
+    only when that copy carries the release of the worker and of the page,
+    so a page never runs files of two releases."""
+    if request.endpoint == 'static':
+        response.headers['X-Speakr-Version'] = _app_version
     return response
 
 

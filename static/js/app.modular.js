@@ -6,6 +6,7 @@ import { isValidDateInput } from './modules/utils/date-filter.js';
 import { resolveInitialSort } from './modules/utils/sort-preference.js';
 import { keepSelectionAfterReconcile } from './modules/utils/reconcile-selection.js';
 import { releasesToShow, releaseVersion } from './modules/utils/whats-new.js';
+import { copySpanLabel } from './modules/utils/copy-span.js';
 import { useUpload } from './modules/composables/upload.js';
 import { useAudio } from './modules/composables/audio.js';
 import { useUI } from './modules/composables/ui.js';
@@ -17,8 +18,6 @@ import { useReprocess } from './modules/composables/reprocess.js';
 import { useTranscription } from './modules/composables/transcription.js';
 import { useFindReplace } from './modules/composables/find-replace.js';
 import { useAsrEditor } from './modules/composables/asr-editor.js';
-import { createAsrEditorPane } from './modules/asr-editor/pane.js';
-import { createAsrEditorTimeline } from './modules/asr-editor/timeline.js';
 import { useSpeakers } from './modules/composables/speakers.js';
 import { useSpeakerModal } from './modules/composables/speaker-modal.js';
 import { useChat } from './modules/composables/chat.js';
@@ -146,7 +145,7 @@ const parseUnformattedError = (text) => {
             patterns: ['maximum content size limit', 'file too large', '413', 'payload too large', 'exceeded'],
             title: _t('errors.fileTooLargeTitle', 'File too large'),
             message: _t('errors.fileTooLargeMessage', 'The file is over the transcription service\'s size limit.'),
-            guidance: _t('errors.fileTooLargeGuidance', 'Enable audio chunking in your admin settings, or compress the audio file before uploading. If chunking is already enabled the file may still exceed the per-chunk limit.'),
+            guidance: _t('errors.fileTooLargeGuidance', "An administrator can raise the service's size limit, or set ASR_ENABLE_CHUNKING=true with ASR_MAX_DURATION_SECONDS so long recordings are sent in parts."),
             icon: 'fa-file-audio',
             type: 'size_limit'
         },
@@ -2740,6 +2739,12 @@ document.addEventListener('DOMContentLoaded', async () => {
             });
 
             const uploadComposable = useUpload(state, utils);
+            // Deleting recordings frees storage: the recordings refused for a
+            // full storage are sent again (#744).
+            utils.onRecordingsDeleted = (ids) => {
+                chatThreads.drop(ids);
+                uploadComposable.retryQuotaBlockedUploads();
+            };
 
             // --- Inline tag/folder creation from the upload dialog ---
             // Opens the shared organizer modals (organizer-modals.js standalone
@@ -3001,7 +3006,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 t,
                 finalizeRecordingMerge: audioComposable.finalizeRecordingMerge,
                 fetchRecordingsPage: recordingsComposable.fetchRecordingsPage,
-                onRecordingsDeleted: (ids) => chatThreads.drop(ids),
+                onRecordingsDeleted: (ids) => utils.onRecordingsDeleted(ids),
                 searchQuery,
                 showArchivedRecordings
             });
@@ -3868,6 +3873,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                         canCancelUpload: canCancelUpload(upload),
                         queuePosition: null,
                         errorMessage: upload.status === 'failed' ? upload.error : null,
+                        // A recording refused for a full storage (#744)
+                        quotaBlocked: upload.status === 'failed' ? (upload.quotaBlocked || null) : null,
                         duplicateWarning: upload.duplicateWarning || null,
                         file: upload.file,
                         source: 'upload'
@@ -3915,7 +3922,10 @@ document.addEventListener('DOMContentLoaded', async () => {
                 let detail = label.detailKey ? t(label.detailKey) : '';
                 if (group === 'waiting' && fromUpload) stage = item.progressMessage || stage;
                 if (item.status === 'uploading' && item.serverProcessing) detail = t('progressQueue.detail.onServer');
-                const error = group !== 'failed' ? null : item.friendlyError
+                const quotaBlocked = group === 'failed' && !item.jobId && !!item.quotaBlocked;
+                const error = group !== 'failed' ? null : quotaBlocked
+                    ? { title: t('storageQuota.title'), text: item.errorMessage || '' }
+                    : item.friendlyError
                     // A cause that is not recognized is shown in the words of the server (a used-up
                     // budget, for example); the advice to reprocess says nothing about it
                     ? { title: item.friendlyError.title,
@@ -3938,6 +3948,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                     canCancel: fromUpload ? !!item.canCancelUpload : !!item.canCancel,
                     canRetry: group === 'failed' && !!item.jobId,
                     canRemove: group === 'failed' || group === 'done',
+                    // Upload again and Save to Downloads (#744)
+                    quotaBlocked,
                 };
             };
 
@@ -4209,6 +4221,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                 duplicatesModalData.value = duplicateInfo;
                 showDuplicatesModal.value = true;
             };
+
+            // The kept span and length of one entry of the copies dialog (#761)
+            const duplicateSpanLabel = (copy) => copySpanLabel(copy, { t: safeT, formatTime, formatDuration });
 
             const navigateToDuplicate = (id) => {
                 showDuplicatesModal.value = false;
@@ -4504,6 +4519,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                         // loading.js did not load: the overlay of
                         // includes/loading_overlay.html is removed here.
                         window.__appLoaderHidden = true;
+                        if (typeof window.__speakrStartupDone === 'function') window.__speakrStartupDone();
                         document.documentElement.classList.remove('app-loading');
                         document.body.classList.remove('app-loading');
                         document.querySelectorAll('.app-loading-overlay').forEach((el) => el.remove());
@@ -5233,6 +5249,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 duplicatesModalData,
                 openDuplicatesModal,
                 navigateToDuplicate,
+                duplicateSpanLabel,
                 regenEdited, regenSourceLabel, regenSaveLabel, regenStartFromGroups, regenOptionLabel,
                 regenVariablesSetCount, regenCanRun, REGEN_MAX_PROMPT_LENGTH,
                 recordingDisclaimerHtml,
@@ -5364,10 +5381,18 @@ document.addEventListener('DOMContentLoaded', async () => {
         return window.i18n.tc(key, count, params);
     });
 
-    // The transcript pane of the segment editor (templates/components/asr-editor-pane.html).
-    app.component('asr-editor-pane', createAsrEditorPane());
-    // Its timeline (templates/components/asr-editor-timeline.html).
-    app.component('asr-editor-timeline', createAsrEditorTimeline());
+    // The transcript pane of the segment editor (templates/components/asr-editor-pane.html)
+    // and its timeline (templates/components/asr-editor-timeline.html). Their
+    // modules load when the editor first opens, as a chunk of their own in
+    // the bundle (#725, #727). A failed load is tried once more.
+    const onFirstUse = (loader) => Vue.defineAsyncComponent({
+        loader,
+        onError: (error, retry, fail, attempts) => (attempts <= 1 ? retry() : fail()),
+    });
+    app.component('asr-editor-pane', onFirstUse(
+        () => import('./modules/asr-editor/pane.js').then((m) => m.createAsrEditorPane())));
+    app.component('asr-editor-timeline', onFirstUse(
+        () => import('./modules/asr-editor/timeline.js').then((m) => m.createAsrEditorTimeline())));
 
     app.mount('#app');
 });

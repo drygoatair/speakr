@@ -40,6 +40,7 @@ cannot conflict; the places where it is hooked into upstream files can.
 | `src/services/asr_config.py` | `'openai_compatible': 'openai-compatible'` in `ENV_CONNECTOR_NAMES` |
 | `static/js/modules/admin/asr-models.js` | The same entry in `ENV_CONNECTOR_NAMES`, and labels for `request_format`, `hotwords_as_keyterms`, `max_file_size_mb` in `FIELD_LABELS` |
 | `static/locales/*.json` (7 files) | `request_format`, `hotwords_as_keyterms`, `max_file_size_mb` under `asrFields` |
+| `config/env.example` | The `openai_compatible` block in section 7 (`TRANSCRIPTION_REQUEST_FORMAT`, `TRANSCRIPTION_MAX_FILE_SIZE_MB`, `TRANSCRIPTION_HOTWORDS_AS_KEYTERMS`) and the name in the connector list; `tests/test_env_config_contract.py` fails if a variable the code reads is missing |
 | `config/env.transcription.example` | The "OPENAI-COMPATIBLE ENDPOINT" block, and the name in the "Options:" list |
 | `docs/getting-started/installation.md` | Entry 5 in the self-hosted connector list |
 | `tests/test_openai_compatible_connector.py` | The connector's tests (new file) |
@@ -94,7 +95,7 @@ upstream release merged in, `N` counts fork releases on top of it
 | `registry.py`, `connectors/__init__.py`, `asr_config.py`, `asr-models.js` | Keep **both** sides. These are lists; when upstream adds a connector, keep its entry next to `openai_compatible`. |
 | `tests/test_asr_probes.py`, `tests/test_transcription_connector_schema.py` | Same: union of both connector lists. |
 | `static/locales/*.json` | Keep both sets of keys; the files must stay valid JSON. |
-| `config/env.transcription.example` | Keep upstream's new content and the fork's connector block; the "Options:" line lists both sets of names. |
+| `config/env.example`, `config/env.transcription.example` | Keep upstream's new content and the fork's connector block; the "Options:" line lists both sets of names. |
 
 If upstream adds its own generic OpenAI-compatible connector, compare it with
 `openai_compatible.py` before merging. Prefer upstream's if it covers the same
@@ -114,7 +115,7 @@ uv pip install -p .venv-test/bin/python -r requirements.lock -r requirements-dev
 
 1. `tests/test_fork_invariants.py` must pass. It guards sections 1 and 2.
 2. `tests/test_openai_compatible_connector.py` and the connector schema tests must pass.
-3. Known failures not caused by the fork: at `v0.11.7`, 21 tests failed on a clean
+3. Known failures not caused by the fork: at `v0.11.7` and again at `v0.11.10`, 21 tests failed on a clean
    checkout in the maintainer's environment: `test_file_monitor_set_aside.py` (7),
    `test_documented_defaults.py` (5), `test_incognito_log_privacy.py` (7),
    `test_incognito_temp_dir.py` (2). Compare with a stash or a clean worktree

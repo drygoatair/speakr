@@ -27,6 +27,7 @@ from src.auth.sso import (
     get_sso_config,
     get_sso_client,
     create_or_update_sso_user,
+    record_object_id,
     resolve_userinfo,
     update_user_profile_from_claims,
 )
@@ -537,6 +538,7 @@ def sso_callback():
         update_user_profile_from_claims(target_user, userinfo)
         target_user.sso_provider = cfg.get('provider_name', 'SSO')
         target_user.sso_subject = subject
+        record_object_id(target_user, userinfo)
         audit.record_in_tx('auth.sso.linked', target_user_id=target_user.id)
         db.session.commit()
         flash(translate('server.flash.ssoLinked'), 'success')
@@ -593,6 +595,7 @@ def sso_unlink():
 
     current_user.sso_provider = None
     current_user.sso_subject = None
+    current_user.sso_object_id = None
     audit.record_in_tx('auth.sso.unlinked')
     db.session.commit()
     flash(translate('server.flash.ssoUnlinked'), 'success')
@@ -817,10 +820,31 @@ def reset_password(token):
             flash(str(e), 'danger')
             return render_template('auth/reset_password.html', title='Reset Password', token=token)
 
-        # Update password
         hashed_password = bcrypt.generate_password_hash(password).decode('utf-8')
+
+        # Consume the token atomically (#739). The check above reads the token
+        # without a lock, so two submissions of one link could both pass it
+        # and both reset the password. Only the request whose conditional
+        # UPDATE still finds the stored token clears it; the other one sees
+        # no row and is turned away. PostgreSQL re-checks the condition after
+        # the first transaction commits, and SQLite runs the writes one at a
+        # time, so on both databases exactly one request matches.
+        from src.utils.token_auth import hash_token
+        consumed = User.query.filter(
+            User.id == user.id,
+            User.password_reset_token == hash_token(token),
+        ).update(
+            {User.password_reset_token: None, User.password_reset_sent_at: None,
+             User.password: hashed_password},
+            synchronize_session=False,
+        )
+        if consumed != 1:
+            db.session.rollback()
+            flash(translate('server.flash.resetLinkInvalid'), 'danger')
+            return redirect(url_for('auth.forgot_password'))
+
         user.password = hashed_password
-        user.password_reset_token = None  # Clear the token
+        user.password_reset_token = None
         user.password_reset_sent_at = None
         # Sign the account out of every browser (#437)
         user.end_all_sessions()

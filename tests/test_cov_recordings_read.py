@@ -916,7 +916,9 @@ def test_status_only_not_found(owner):
     assert resp.status_code == 404
 
 
-def test_full_status_owner(owner):
+def test_old_status_address_returns_the_small_status(owner):
+    # /status/<id> answers like /recording/<id>/status, not with the whole
+    # recording (#728).
     with _db():
         u = db.session.get(User, owner)
         rid = make_recording(u, title="full-status").id
@@ -924,7 +926,21 @@ def test_full_status_owner(owner):
     login(c, owner)
     resp = c.get(f"/status/{rid}")
     assert resp.status_code == 200
-    assert resp.get_json()["id"] == rid
+    body = resp.get_json()
+    assert set(body) == {"status", "audio_ready", "audio_revision"}
+    assert body == c.get(f"/recording/{rid}/status").get_json()
+
+
+def test_old_status_address_does_not_refresh_the_recording(owner, monkeypatch):
+    with _db():
+        u = db.session.get(User, owner)
+        rid = make_recording(u).id
+    c = new_client()
+    login(c, owner)
+    refreshed = []
+    monkeypatch.setattr(db.session, "refresh", lambda *a, **k: refreshed.append(a))
+    assert c.get(f"/status/{rid}").status_code == 200
+    assert refreshed == []
 
 
 def test_full_status_non_owner_denied(owner, other):
@@ -1055,8 +1071,11 @@ def test_audio_download_secure_filename(owner):
         with _db():
             u = db.session.get(User, owner)
             # Title with characters that must be stripped from download_name.
+            # A WAV stored as WAV: the extension matches the stored type (#762).
             rid = make_recording(u, title="My/Bad:Title*?",
-                                 original_filename="orig.wav").id
+                                 original_filename="orig.wav",
+                                 audio_path="local://covrec/audio.wav",
+                                 mime_type="audio/x-wav").id
 
         storage = FakeStorage(delivery=_Delivery(mode="local_file", local_path=path))
         c = new_client()
@@ -1066,7 +1085,8 @@ def test_audio_download_secure_filename(owner):
         assert resp.status_code == 200
         # The endpoint computes a sanitized download_name and passes it to
         # storage.get_audio_delivery; verify the dangerous chars were stripped
-        # and the original-filename extension (.wav) preserved.
+        # and the original-filename extension (.wav), which matches the stored
+        # type, preserved.
         dn = storage.last_delivery_kwargs["download_name"]
         assert "/" not in dn and ":" not in dn and "*" not in dn and "?" not in dn
         assert dn.endswith(".wav")

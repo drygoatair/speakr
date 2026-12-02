@@ -32,14 +32,14 @@ import re
 import time as time_mod
 
 from src.database import db
-from src.models import Folder, Recording, RecordingTag, Tag, User
+from src.models import Recording, RecordingTag, User
 from src.utils.search import LIKE_ESCAPE, contains_pattern
 from src.services.embeddings import get_accessible_recording_ids
 from src.services.llm import call_chat_completion, TokenBudgetExceeded, get_chat_config
 # The filter lives in a small neutral module so the LLM service and the Inquire
 # route can share it without a circular import. The private alias keeps the
 # name tests and callers already use.
-from src.services.thinking_filter import ThinkingFilter as _ThinkingFilter
+from src.services.thinking_filter import ThinkingFilter as _ThinkingFilter, split_thinking as _split_thinking
 from src.utils.localization import translate
 from src.utils.error_text import log_failure, user_error_text
 from src.services.assistant_present import (step_label, step_result, summary_label, summary_line,
@@ -226,12 +226,13 @@ def run_inquire_agent(app, user_id, user_ctx, user_message, message_history,
         # Filter description for the prompt
         filter_bits = []
         f = filters or {}
+        # Only names of tags and folders on recordings in scope (#741)
+        from src.services.library_labels import filter_label_names
+        tag_names, folder_names = filter_label_names(user_id, allowed_ids, f.get('tag_ids'), f.get('folder_ids'))
         if f.get('tag_ids'):
-            names = [t.name for t in Tag.query.filter(Tag.id.in_(f['tag_ids'])).all()]
-            filter_bits.append(f"tags: {', '.join(names)}")
+            filter_bits.append(f"tags: {', '.join(tag_names)}")
         if f.get('folder_ids'):
-            names = [x.name for x in Folder.query.filter(Folder.id.in_(f['folder_ids'])).all()]
-            filter_bits.append(f"folders: {', '.join(names)}")
+            filter_bits.append(f"folders: {', '.join(folder_names)}")
         if f.get('speaker_names'):
             filter_bits.append(f"speakers: {', '.join(f['speaker_names'])}")
         if f.get('date_from') or f.get('date_to'):
@@ -321,6 +322,7 @@ def run_inquire_agent(app, user_id, user_ctx, user_message, message_history,
         tool_counts = {}
         call_cache = {}
         consecutive_empty_searches = 0
+        keyword_notice_sent = False
         answer_filter = _ThinkingFilter()
 
         language = user_ctx.get('language')
@@ -353,7 +355,7 @@ def run_inquire_agent(app, user_id, user_ctx, user_message, message_history,
             return events
 
         def execute_tool(name, raw_args):
-            nonlocal step_id, consecutive_empty_searches
+            nonlocal step_id, consecutive_empty_searches, keyword_notice_sent
             step_id += 1
             this_step = step_id
             try:
@@ -384,6 +386,12 @@ def run_inquire_agent(app, user_id, user_ctx, user_message, message_history,
                         result = {'error': f"tool failed: {e}"}
                     call_cache[cache_key] = result
                     tool_counts[name] = tool_counts.get(name, 0) + 1
+            if tool_ctx.keyword_fallback_reason and not keyword_notice_sent:
+                # A search ran as a keyword search: the browser says so
+                # under the answer (#723), once per answer.
+                keyword_notice_sent = True
+                events.append(_sse({'search_mode': 'keyword',
+                                    'degraded_reason': tool_ctx.keyword_fallback_reason}))
             status, detail = step_result(name, result, language)
             if name in ('search_transcripts', 'search_text'):
                 consecutive_empty_searches = consecutive_empty_searches + 1 if status == 'empty' else 0
@@ -562,11 +570,16 @@ def run_inquire_agent(app, user_id, user_ctx, user_message, message_history,
                                      'content': f"TOOL RESULT:\n{result_text}"})
                     continue
 
-                # Final answer (single delta in prompt mode).
-                cleaned = re.sub(r'<think(?:ing)?>.*?</think(?:ing)?>', '', raw,
-                                 flags=re.IGNORECASE | re.DOTALL).strip()
+                # Final answer (single delta in prompt mode), split by the
+                # filter of the streams: reasoning and its tags never become
+                # the answer, and a reply of reasoning alone is no answer (#749).
+                parts = _split_thinking(raw)
+                for kind, text in parts:
+                    if kind == 'thinking':
+                        yield _sse({'thinking': text})
+                cleaned = ''.join(text for kind, text in parts if kind == 'delta').strip()
                 produced_answer = True
-                yield _sse({'delta': cleaned or raw})
+                yield _sse({'delta': cleaned or "I could not produce an answer. Please try rephrasing your question."})
                 for ev in finish():
                     yield ev
                 return

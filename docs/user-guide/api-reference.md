@@ -209,6 +209,8 @@ Both addresses are available without signing in, by design. They describe the en
 
 Every operation in the specification has an `operationId`, which is required to add Speakr to Open WebUI as an OpenAPI tool server. When the specification is fetched with a scoped token, it lists only the operations that token may call, so a tool server built from it offers only those tools. A full token or a signed-in browser session receives every operation.
 
+`POST /api/v1/tokens/exchange` is intentionally absent from the published specification. It is documented above for SSO clients that need to create an API token, and it should not be offered as a generic tool.
+
 <div style="max-width: 90%; margin: 1.5em auto;">
   <img src="../../assets/images/screenshots/api-swagger-ui.png" alt="Swagger UI Documentation" style="border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.1);">
   <p style="text-align: center; margin-top: 0.5rem; font-style: italic; color: #666;">Interactive API documentation with Swagger UI at /api/v1/docs</p>
@@ -243,6 +245,8 @@ When Open WebUI and Speakr sign users in through the same OIDC provider, each Op
 3. Each user signs in to Open WebUI through SSO. Each tool call is then made with that user's own access token, so only that user's recordings can be reached, with the scopes set in `sso_api_scopes`.
 
 The provider must issue JWT access tokens; opaque access tokens are not supported. Each user must have signed in to Speakr with SSO at least once, so that the Speakr account is linked to the SSO identity. The specification is fetched without a user token, so the tool list contains every operation, and a call to an operation outside `sso_api_scopes` gets `403` with `"code": "insufficient_scope"`.
+
+With Microsoft Entra ID, more steps are needed in Entra, in Open WebUI and in Speakr. See [Entra ID with Open WebUI](../admin-guide/sso-setup.md#entra-id-with-open-webui).
 
 ---
 
@@ -921,6 +925,8 @@ A `template_id` that is not one of your templates returns `404` with the code `t
     }
     ```
 
+Each segment is one cue in `srt` and `vtt`: blank lines in its text are left out, and a `-->` in the text is written as `->` in SRT and `--&gt;` in WebVTT.
+
 ### Get Summary
 
 ```http
@@ -1076,6 +1082,33 @@ PUT /api/v1/recordings/{id}/summary
 }
 ```
 
+### Regenerate Title
+
+```http
+POST /api/v1/recordings/{id}/regenerate_title
+```
+
+**Scope:** `process`
+
+Regenerates the automatic title from the stored transcript, using the same
+naming template and title step as processing. Requires edit access. When the
+title needs an LLM call, the recording must have a usable transcript and a
+text model must be configured.
+
+**Response:**
+
+```json
+{
+  "success": true,
+  "title": "Weekly project review",
+  "recording": {}
+}
+```
+
+`400` means there is no usable transcript for a title, `403` means the caller
+cannot edit the recording, `404` means the recording does not exist, `503`
+means no text model is configured, and `500` means title generation failed.
+
 ### Delete Audio, Keep Transcript
 
 ```http
@@ -1136,7 +1169,7 @@ Only the recording's owner can create a link. Without `force_new`, the newest li
 | `share_notes` | `false` | Show the owner's notes. Off unless asked (the web dialog defaults to on). |
 | `force_new` | `false` | Create a new link even when one exists |
 | `update_existing` | `false` | Give a reused link the flags of this request. Without it a reused link keeps its flags, and `flags_differ` says when they differ from the request. |
-| `expires_in_days` | none | 1 to 3650; after that the link answers `404` |
+| `expires_in_days` | none | 1 to 3650; after that the link answers `404`. Applied only when a new link is created: a reused link keeps its existing expiration. |
 
 `201` for a new link, `200` for a reused one:
 
@@ -1150,9 +1183,11 @@ Only the recording's owner can create a link. Without `force_new`, the newest li
 }
 ```
 
-`active` is `false` while the link is answered with `404`: public sharing is turned off, your account no longer has the permission to share publicly, or the link has expired. The link is kept, and it is served again when the administrator turns public sharing on again or returns the permission.
+`active` is `false` while the link is answered with `404`: public sharing is turned off, your account no longer has the permission to share publicly, or the link has expired. The link is kept, and it is served again when the administrator turns public sharing on again or returns the permission. An expired link stays expired.
 
-`403` with `code` `feature_disabled` (public sharing is off), `not_permitted` (your account may not create public links) or `https_required` (the link would not be an HTTPS link: when `APP_BASE_URL` is set, its scheme decides and links use that address; otherwise the request must arrive over HTTPS, and behind a reverse proxy Speakr reads `X-Forwarded-Proto`, see `TRUSTED_PROXY_HOPS` and `TRUSTED_PROXIES`).
+`expires_in_days` is read only on the path that creates a link. Without `force_new`, the answer is an existing link and its `expires_at` is unchanged, even when the request sent a different number of days. To get a link with a new expiration, send `force_new: true`; the earlier link keeps its own expiry and continues to work until it expires or is revoked.
+
+`403` with `code` `feature_disabled` (public sharing is off), `not_permitted` (your account may not create public links) or `https_required` (the link would not be an HTTPS link: when `APP_BASE_URL` is set, its scheme decides and links use that address; otherwise the request must arrive over HTTPS, and behind a reverse proxy Speakr reads `X-Forwarded-Proto`, see `TRUSTED_PROXY_HOPS` and `TRUSTED_PROXIES`). Creation does not check that the instance is reachable from the internet; the link only opens from a network that can reach its address.
 
 ### List Share Links
 
@@ -1184,7 +1219,7 @@ GET /api/v1/search
 
 **Scope:** `read`
 
-Finds words in the titles, participants, notes, summaries and transcripts of your recordings, with the time and speaker of each transcript hit. Keyword search works on every installation; semantic search needs Inquire mode.
+Finds words in the titles, participants, notes, summaries and transcripts of your recordings, with the time and speaker of each transcript hit. Keyword search works on every installation; semantic search needs Ask Ambrose (`ENABLE_INQUIRE_MODE`).
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
@@ -1230,7 +1265,8 @@ Finds words in the titles, participants, notes, summaries and transcripts of you
 - `score` is the share of the query words in the hit times a weight per field (title 1.0, summary 0.9, notes and participants 0.8, transcript 0.7). Ties go to the newer recording.
 - Keyword mode reads at most the 200 newest matching recordings per request.
 - Semantic hits come from the Inquire index: `field` is `transcript`, `segment_index` is `null`, `score` is the similarity. The query text is sent to the embedding model of the instance; `GET /api/v1/capabilities` reports `features.search.semantic` and `models_local`.
-- `mode=semantic` on an instance without Inquire mode: `409` with `"code": "semantic_unavailable"`.
+- `mode=semantic` on an instance without Ask Ambrose (`ENABLE_INQUIRE_MODE` off): `409` with `"code": "semantic_unavailable"`.
+- When the embedding provider is unavailable during a semantic search, a keyword search is run instead. The response then has `"mode_used": "keyword"` and a `degraded_reason`, such as `embedding_api_unavailable`, and `score` is the share of the query words in the hit.
 - Limit: 30 requests per minute per token (`API_SEARCH_RATE_LIMIT`).
 
 ## Tags
@@ -1506,6 +1542,63 @@ Returns the people in the recording with voice-based identification suggestions.
 
 ---
 
+### Assign Speaker Names
+
+```http
+PUT /api/v1/recordings/{id}/speakers/assign
+```
+
+**Scope:** `write`
+
+Assigns names to the diarization labels in a recording. Requires edit access.
+Each value in `speaker_map` is either a name or an object with `name` and
+`isMe`. A diarization label given as the name is accepted as text and does not
+create a saved speaker or voice sample. Set `regenerate_summary` to queue a new
+summary after the names change.
+
+**Request Body:**
+
+```json
+{
+  "speaker_map": {
+    "SPEAKER_00": "Jane Doe",
+    "SPEAKER_01": {"name": "Bob", "isMe": false}
+  },
+  "regenerate_summary": false
+}
+```
+
+**Response:**
+
+```json
+{
+  "success": true,
+  "message": "Speakers updated.",
+  "recording": {"id": 123, "title": "Weekly sync", "participants": "Jane Doe, Bob", "status": "COMPLETED"},
+  "summary_queued": false,
+  "embeddings_updated": 2,
+  "snippets_created": 2
+}
+```
+
+`400` means `speaker_map` is missing or invalid, `403` means edit access is
+required, and `404` means the recording does not exist.
+
+### Identify Speakers
+
+```http
+POST /api/v1/recordings/{id}/speakers/identify
+```
+
+**Scope:** `process`
+
+Uses the chat model to suggest names from the transcript context. It returns
+suggestions only and does not change the recording. The response contains a
+`speaker_map` in the same shape accepted by [Assign Speaker Names](#assign-speaker-names).
+
+A recording without a transcript or with an unsupported transcript format
+answers `400`. `503` means no text model is configured.
+
 ## Processing Operations
 
 ### Queue Transcription
@@ -1646,7 +1739,7 @@ POST /api/v1/inquire
 
 **Scope:** `process`
 
-Answers a question from the recordings you can read, with Inquire's search (and the Inquire agent when the administrator turned it on). Needs Inquire mode on the instance (`403 feature_disabled` otherwise).
+Answers a question from the recordings you can read, with the search behind Ask Ambrose (and its agent when the administrator turned it on). Needs `ENABLE_INQUIRE_MODE` on the instance (`403 feature_disabled` otherwise).
 
 ```json
 {
@@ -1663,7 +1756,7 @@ Answers a question from the recordings you can read, with Inquire's search (and 
 - `history`: the earlier messages of the conversation, in the form and with the limits of `conversation_history` in [Chat with Recording](#chat-with-recording).
 - `mode`: `rag`, `agent` (`403 feature_disabled` when the agent is off) or `auto` (the agent when it is on).
 - `scope`: `own`, `shared` or `all`, as on [List Recordings](#list-recordings).
-- `stream: true` returns the server-sent events of the web app's Inquire (`delta`, `status`, `agent_step`, `agent_summary`, `error`).
+- `stream: true` returns the server-sent events of the web app's Inquire (`delta`, `status`, `agent_step`, `agent_summary`, `error`, and `search_mode` when the search ran as a keyword search).
 
 **Response** (`stream: false`):
 
@@ -1683,6 +1776,8 @@ Answers a question from the recordings you can read, with Inquire's search (and 
 ```
 
 Every citation names a recording you can read. The question and the matching transcript passages go to the instance's chat model.
+
+When the embedding provider is unavailable, the search is a keyword search. The response then has `"search_mode": "keyword"` and a `degraded_reason`, such as `embedding_api_unavailable`; with `stream: true`, one event carries the same two fields. Both fields are absent after a semantic search.
 
 **Rendering the answer.** `answer`, and the `delta` events of `stream: true`, are the model's text as it wrote it: Markdown, which may contain raw HTML. The HTML can come from the question, from a transcript or from the model itself, for example `<img src=x onerror=...>`. Speakr does not escape or sanitize this text, because escaping would break the Markdown and the examples in code blocks. Treat it as untrusted input:
 
@@ -1941,9 +2036,9 @@ Only `name` is required. Set `group_id` to create a group folder (you must be an
 ```http
 PATCH /api/v1/folders/{id}
 PUT   /api/v1/folders/{id}
+```
 
 **Scope:** `write`
-```
 
 Accepts the same fields as create, plus `auto_share_on_apply` and `share_with_group_lead` for a group folder; all are optional. A folder cannot be moved beneath itself or a descendant, and a folder with child folders cannot change its group. Only the folder owner (personal) or a group admin (group folder) may update. `group_id` moves the folder to a group, or makes it personal again with `null`; only an admin of the new group can set it, with edit access to every recording in the folder that belongs to another user. After a change of `group_id`, `auto_share_on_apply` or `share_with_group_lead`, the recordings in the folder are shared as the new values say, and access the folder no longer gives ends; manual shares and access through a group tag stay. A change that creates shares requires the `share` scope. Returns the updated folder.
 
@@ -2004,6 +2099,33 @@ Returns the active transcription connector, the optional fields it accepts, the 
 `connector` may be `null` when the legacy transcription architecture is in use. The `capabilities` flags indicate which optional request fields (`hotwords`, `initial_prompt`, speaker-count controls) the active connector honors; connectors that do not support a field drop it silently.
 
 ---
+
+## User Settings
+
+### Toggle Auto-Summarization
+
+```http
+PUT /api/v1/settings/auto-summarization
+```
+
+**Scope:** `account`
+
+Enables or disables automatic summarization for the current user. The body
+requires a boolean `enabled` value.
+
+**Request Body:**
+
+```json
+{"enabled": false}
+```
+
+**Response:**
+
+```json
+{"success": true, "auto_summarization": false}
+```
+
+A missing `enabled`, or a value that is not a boolean flag, answers `400`.
 
 ## Webhooks
 
@@ -2073,6 +2195,8 @@ GET /api/v1/webhooks
     "recording.events.extracted",
     "recording.updated",
     "recording.deleted",
+    "recording.share.created",
+    "recording.share.revoked",
     "webhook.test"
   ],
   "max_per_user": 10

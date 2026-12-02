@@ -373,6 +373,7 @@ def _run_migrations(app, engine):
         add_column('user', 'ui_language', "VARCHAR(10) DEFAULT 'en'")
         add_column('user', 'sso_provider', 'VARCHAR(100)')
         add_column('user', 'sso_subject', 'VARCHAR(255)')
+        add_column('user', 'sso_object_id', 'VARCHAR(255)')
         # Time of the last use of the account, for the admin "Last active"
         # column (src/services/last_active.py). NULL for an account that was
         # not used since the upgrade; there is nothing to backfill it from.
@@ -505,6 +506,7 @@ def _run_migrations(app, engine):
         # Add is_new_upload column to processing_job table for tracking upload vs reprocessing jobs
         add_column('processing_job', 'is_new_upload', 'BOOLEAN DEFAULT 0')
         add_column('processing_job', 'provider_task', 'TEXT')
+        add_column('processing_job', 'retry_after_at', 'DATETIME')
         add_column('processing_job', 'progress_done', 'INTEGER')
         add_column('processing_job', 'progress_total', 'INTEGER')
         # Progress unit, pipeline step, cancel mark and the state a cancel
@@ -951,6 +953,11 @@ def _run_migrations(app, engine):
                 app.logger.info("Created unique index ix_user_sso_subject on user.sso_subject")
         except Exception as e:
             app.logger.warning(f"Could not create unique index on user.sso_subject: {e}")
+        try:
+            if create_index_if_not_exists(engine, 'ix_user_sso_object_id', 'user', 'sso_object_id', unique=True):
+                app.logger.info("Created unique index ix_user_sso_object_id on user.sso_object_id")
+        except Exception as e:
+            app.logger.warning(f"Could not create unique index on user.sso_object_id: {e}")
 
         # Where a recording's title came from (#412): user-typed titles are
         # kept on reprocess, generated ones are regenerated.
